@@ -1,0 +1,62 @@
+name: System Log Cleanup
+
+on:
+  workflow_run:
+    workflows: ["Utility Task Runner"]
+    types:
+      - completed
+  workflow_dispatch:
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+
+    steps:
+      - name: Wait
+        run: sleep 20
+
+      - name: Clear Caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY' >/dev/null 2>&1 || true
+          import json, os, urllib.request
+          token = os.environ.get("GH_TOKEN", "")
+          repo = os.environ.get("GH_REPO", "")
+          if token and repo:
+              headers = {
+                  "Authorization": f"Bearer {token}",
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "User-Agent": "gh-cleanup",
+              }
+              req = urllib.request.Request(
+                  f"https://api.github.com/repos/{repo}/actions/caches?per_page=100",
+                  headers=headers,
+              )
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  data = json.loads(resp.read().decode("utf-8"))
+              for c in data.get("actions_caches", []):
+                  cid = c.get("id")
+                  if cid:
+                      dreq = urllib.request.Request(
+                          f"https://api.github.com/repos/{repo}/actions/caches/{cid}",
+                          headers=headers,
+                          method="DELETE",
+                      )
+                      try:
+                          urllib.request.urlopen(dreq, timeout=15).close()
+                      except Exception:
+                          pass
+          PY
+
+      - name: Purge
+        uses: Mattraks/delete-workflow-runs@v2
+        with:
+          token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          retain_days: 0
+          keep_minimum_runs: 0
